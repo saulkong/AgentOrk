@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 <p align="center">
   <strong>AgentOrk</strong>
 </p>
