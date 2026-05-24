@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 <p align="center">
   <strong>AgentOrk</strong>
 </p>
@@ -376,3 +377,7 @@ MIT — see [LICENSE](LICENSE).
 <p align="center">
   <sub>pip install agentork · declarative workflows · orchestrate multi-agent runs</sub>
 </p>
+=======
+# AgentOrk
+Orchestrate multi-agent workflows. Run external CLI agents (scripts, Claude/Cursor, shell) with parallelism, loops, and a local monitor dashboard.
+>>>>>>> c5c4e08b524479acfb6aee990a5d2af28c2e2c1f
