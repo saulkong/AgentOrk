@@ -1,0 +1,47 @@
+# Scenario: evaluator-optimizer loop only. Guide: docs/zh/workflow-templates.md#generator_verifieryaml
+name: generator-verifier-loop
+version: "1.0"
+
+workflow:
+  pattern: evaluator_optimizer
+collaboration:
+  pattern: generator_verifier
+
+state:
+  backend: file
+  base_dir: ./.agentork/runs/{run_id}
+
+graph:
+  nodes:
+    - id: draft
+      agent: generator_agent
+      role: generator
+    - id: review
+      agent: verifier_agent
+      role: verifier
+      output:
+        targets:
+          - to: state
+            key: review
+
+evaluator_optimizer:
+  generator_node: draft
+  evaluator_node: review
+  max_iterations: 3
+  pass_condition:
+    state_key: review.passed
+    equals: true
+
+agents:
+  generator_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "generator"]
+    cwd: "."
+    timeout_sec: 60
+  verifier_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "verifier"]
+    cwd: "."
+    timeout_sec: 60
+
+termination:
+  max_rounds: 5
+  idle_rounds: 1

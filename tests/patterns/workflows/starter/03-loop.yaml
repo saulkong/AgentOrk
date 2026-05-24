@@ -1,0 +1,34 @@
+# 说明见同目录 03-loop.md
+name: starter-loop
+workflow:
+  pattern: evaluator_optimizer
+collaboration:
+  pattern: generator_verifier
+
+graph:
+  nodes:
+    - {id: draft, agent: generator, role: generator}
+    - id: review
+      agent: verifier
+      role: verifier
+      output:
+        targets: [{to: state, key: review, field: review}]
+    - {id: done, agent: merge}
+
+evaluator_optimizer:
+  generator_node: draft
+  evaluator_node: review
+  max_iterations: 2
+  pass_condition: {state_key: review.passed, equals: true}
+  on_success: done
+
+agents:
+  generator:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "generator"]
+    cwd: "."
+  verifier:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "verifier"]
+    cwd: "."
+  merge:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "merge"]
+    cwd: "."

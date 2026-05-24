@@ -1,0 +1,101 @@
+# Scenario: gen_rev -> act per task. Guide: docs/zh/workflow-templates.md#ai-pipelineworkflow-gen-rev-actyaml
+name: ai-pipeline-gen-rev-act
+version: "1.0"
+
+workflow:
+  pattern: composite
+collaboration:
+  pattern: orchestrator_subagent
+
+state:
+  backend: file
+  base_dir: ./.agentork/runs/{run_id}
+
+graph:
+  nodes:
+    - id: orchestrator
+      agent: orch_prepare
+      role: orchestrator
+      output:
+        targets:
+          - to: state
+            key: tasks
+            field: tasks
+          - to: state
+            key: workspace
+            field: workspace
+
+    - id: gen_rev
+      agent: gen_rev_runner
+      role: subagent
+      on_error: fail
+      parallelism:
+        mode: max
+        limit: 2
+      input:
+        sources:
+          - from: upstream
+            node: orchestrator
+            field: tasks
+          - from: state
+            key: workspace
+      output:
+        targets:
+          - to: file
+            path: "ai-tasks/stage/{task_id}.json"
+
+    - id: act
+      agent: act_runner
+      role: subagent
+      on_error: fail
+      parallelism:
+        mode: max
+        limit: 2
+      input:
+        sources:
+          - from: upstream
+            node: orchestrator
+            field: tasks
+          - from: state
+            key: workspace
+          - from: file
+            path: "ai-tasks/stage/{task_id}.json"
+      output:
+        targets:
+          - to: state
+            key: act_results
+
+    - id: finalize
+      agent: orch_finalize
+      input:
+        sources:
+          - from: state
+            key: workspace
+          - from: state
+            key: act_results
+
+  edges:
+    - from: orchestrator
+      to: gen_rev
+    - from: gen_rev
+      to: act
+    - from: act
+      to: finalize
+
+agents:
+  orch_prepare:
+    command: ["python3", "examples/ai-pipeline/scripts/orch_prepare.py"]
+    cwd: "."
+    timeout_sec: 120
+  gen_rev_runner:
+    command: ["python3", "examples/ai-pipeline/scripts/gen_rev.py"]
+    cwd: "."
+    timeout_sec: 600
+  act_runner:
+    command: ["python3", "examples/ai-pipeline/scripts/act.py"]
+    cwd: "."
+    timeout_sec: 120
+  orch_finalize:
+    command: ["python3", "examples/ai-pipeline/scripts/orch_finalize.py"]
+    cwd: "."
+    timeout_sec: 120

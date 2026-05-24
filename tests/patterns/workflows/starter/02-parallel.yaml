@@ -1,0 +1,39 @@
+# 说明见同目录 02-parallel.md
+name: starter-parallel
+workflow:
+  pattern: parallel
+collaboration:
+  pattern: orchestrator_subagent
+
+graph:
+  nodes:
+    - id: orchestrator
+      agent: orchestrator
+      role: orchestrator
+      output:
+        targets: [{to: state, key: tasks, field: tasks}]
+    - id: worker_a
+      agent: subagent_a
+      role: subagent
+    - id: worker_b
+      agent: subagent_b
+      role: subagent
+    - id: aggregator
+      agent: merge
+  edges:
+    - {from: orchestrator, to: [worker_a, worker_b]}
+    - {from: [worker_a, worker_b], to: aggregator}
+
+agents:
+  orchestrator:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "orchestrator"]
+    cwd: "."
+  subagent_a:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "subagent"]
+    cwd: "."
+  subagent_b:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "subagent"]
+    cwd: "."
+  merge:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "merge"]
+    cwd: "."

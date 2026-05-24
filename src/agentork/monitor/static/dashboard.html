@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>AgentOrk Monitor</title>
+<style>
+:root{
+  --bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;
+  --accent:#58a6ff;--ok:#3fb950;--warn:#e3b341;--err:#f85149;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--panel);flex-wrap:wrap}
+header h1{font-size:14px;font-weight:600;color:var(--accent)}
+.live-dot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
+.live-dot.stale{background:var(--muted)}
+select,input,button{font:inherit;background:#21262d;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 10px}
+button{cursor:pointer} button:hover{border-color:var(--accent)}
+.main{flex:1;display:grid;grid-template-columns:280px 1fr 320px;min-height:0}
+.sidebar,.detail{border-right:1px solid var(--border);overflow:auto;padding:12px}
+.detail{border-right:none;border-left:1px solid var(--border)}
+.center{display:flex;flex-direction:column;min-height:0}
+.panel-title{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px}
+#workflow-graph{background:var(--panel);border-bottom:1px solid var(--border);padding:12px;min-height:180px;overflow:auto}
+#graph-wrap{flex:1;overflow:auto;background:#010409;padding:8px}
+#timeline-svg{display:block;margin:0 auto}
+.node-card{border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px;cursor:pointer}
+.node-card:hover,.node-card.active{border-color:var(--accent)}
+.node-card .st{font-size:10px;padding:2px 6px;border-radius:4px;margin-left:6px}
+.st-completed{background:#23863633;color:var(--ok)}
+.st-running{background:#9e6a0333;color:var(--warn)}
+.st-pending{background:#484f5833;color:var(--muted)}
+.st-failed{background:#da363333;color:var(--err)}
+.meta{font-size:11px;color:var(--muted);margin-top:4px}
+.patterns{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{font-size:10px;padding:3px 8px;border-radius:12px;background:#21262d;border:1px solid var(--border)}
+.parallel-box{margin:8px 0;padding:8px;border-left:3px solid var(--accent);background:#161b22}
+#ctx-pre{font-size:11px;white-space:pre-wrap;word-break:break-all;color:var(--muted);max-height:40vh;overflow:auto}
+#tooltip{position:fixed;display:none;background:#21262d;border:1px solid var(--border);padding:8px 12px;border-radius:8px;font-size:11px;max-width:360px;z-index:99;pointer-events:none}
+.wf-node{display:inline-block;padding:8px 12px;margin:4px;border-radius:8px;border:1px solid var(--border);font-size:11px;vertical-align:top}
+.wf-arrow{color:var(--muted);margin:0 4px}
+.agent-count{color:var(--accent)}
+</style>
+</head>
+<body>
+<header>
+  <span class="live-dot" id="dot"></span>
+  <h1>AgentOrk Monitor</h1>
+  <select id="run-select" title="Run"></select>
+  <input id="run-input" placeholder="run_id" style="width:220px"/>
+  <button id="btn-load">加载</button>
+  <span id="status-chip" class="chip">—</span>
+  <span id="pattern-chip" class="chip">—</span>
+  <a id="api-link" href="#" target="_blank" style="color:var(--muted);font-size:11px">API</a>
+</header>
+<div class="main">
+  <aside class="sidebar">
+    <div class="panel-title">工作流环节</div>
+    <div class="patterns" id="patterns"></div>
+    <div id="parallel-info"></div>
+    <div class="panel-title" id="instance-panel-title" style="display:none;margin-top:8px">智能体实例</div>
+    <div id="instance-list"></div>
+    <div id="node-list"></div>
+  </aside>
+  <section class="center">
+    <div id="workflow-graph">
+      <div class="panel-title">拓扑 · 模式与智能体数量</div>
+      <div id="wf-diagram"></div>
+    </div>
+    <div id="graph-wrap">
+      <svg id="timeline-svg" width="800" height="400"></svg>
+    </div>
+  </section>
+  <aside class="detail">
+    <div class="panel-title">智能体上下文 / 工具</div>
+    <div id="detail-title" style="font-size:13px;margin-bottom:8px">选择环节</div>
+    <pre id="ctx-pre">—</pre>
+  </aside>
+</div>
+<div id="tooltip"></div>
+<script>
+const DEFAULT_RUN = "{{DEFAULT_RUN_ID}}";
+const TOOL_COLORS = {
+  Task:"#a371f7",Bash:"#f85149",Read:"#3fb950",Write:"#d29922",Edit:"#d29922",
+  Grep:"#39d353",Glob:"#39d353",Web:"#e3b341",cli_invoke:"#f85149",
+  context_in:"#3fb950",context_out:"#d29922",node_start:"#a371f7",node_end:"#58a6ff",
+  workflow_start:"#58a6ff",workflow_end:"#58a6ff",subagent_step:"#a371f7",
+  gen:"#58a6ff",rev:"#e3b341",act:"#3fb950",tool:"#8b949e"
+};
+let runId = new URLSearchParams(location.search).get("run_id") || DEFAULT_RUN;
+let lastVer = -1, selectedNode = null, selectedInstance = null, instanceLabels = {}, pollTimer = null;
+
+const $ = id => document.getElementById(id);
+
+function tc(name){return TOOL_COLORS[name]||TOOL_COLORS.tool;}
+function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
+
+async function fetchRuns(){
+  const r = await fetch("/api/monitor/runs");
+  const data = await r.json();
+  const sel = $("run-select");
+  sel.innerHTML = "";
+  (data.runs||[]).forEach(run=>{
+    const o = document.createElement("option");
+    o.value = run.run_id;
+    o.textContent = `${run.run_id.slice(0,8)}… ${run.status||""} ${run.workflow||""}`;
+    if(run.run_id===runId) o.selected=true;
+    sel.appendChild(o);
+  });
+}
+
+async function fetchState(){
+  if(!runId) return;
+  const r = await fetch("/api/monitor/runs/"+encodeURIComponent(runId)+"/state");
+  if(!r.ok){$("dot").className="live-dot stale";return;}
+  const st = await r.json();
+  $("dot").className="live-dot";
+  if(st.version===lastVer && lastVer>=0) return;
+  lastVer = st.version;
+  render(st);
+}
+
+function renderPatterns(wf){
+  const p = $("patterns");
+  p.innerHTML = "";
+  if(!wf) return;
+  [["workflow",wf.workflow_pattern],["collaboration",wf.collaboration_pattern],
+   ["nodes",wf.node_count],["agents",wf.agent_count]].forEach(([k,v])=>{
+    const c=document.createElement("span");c.className="chip";c.textContent=`${k}: ${v}`;p.appendChild(c);
+  });
+  const pi=$("parallel-info");pi.innerHTML="";
+  (wf.parallel_groups||[]).forEach(g=>{
+    const d=document.createElement("div");d.className="parallel-box";
+    d.innerHTML=`<b>${g.kind}</b> · ${g.count} agents<br/><span class="meta">${esc(JSON.stringify(g))}</span>`;
+    pi.appendChild(d);
+  });
+}
+
+function renderWorkflowDiagram(wf){
+  const el=$("wf-diagram");
+  if(!wf||!wf.nodes){el.textContent="无工作流配置";return;}
+  const edges=wf.edges||[];
+  let html='<div style="line-height:2">';
+  wf.nodes.forEach((n,i)=>{
+    const cls=n.status==="running"?"st-running":n.status==="completed"?"st-completed":"st-pending";
+    html+=`<span class="wf-node">${esc(n.id)}<br/><span class="agent-count">${esc(n.agent)}</span> <span class="st ${cls}">${n.status}</span></span>`;
+    if(i<wf.nodes.length-1&&!edges.length) html+='<span class="wf-arrow">→</span>';
+  });
+  html+='</div><div class="meta" style="margin-top:8px">';
+  edges.forEach(e=>{
+    const f=Array.isArray(e.from)?`[${e.from.join(", ")}]`:e.from;
+    const t=Array.isArray(e.to)?`[${e.to.join(", ")}]`:e.to;
+    html+=`${esc(f)} → ${esc(t)}<br/>`;
+  });
+  (wf.loops||[]).forEach(l=>{
+    html+=`loop ${esc(l.id)}: ${esc(l.generator_node)} ⇄ ${esc(l.evaluator_node)} (max ${l.max_iterations})<br/>`;
+  });
+  html+='</div>';
+  el.innerHTML=html;
+}
+
+function stepSuffix(d){
+  if(d&&d.iteration!=null) return "@"+d.iteration;
+  if(d&&d.phase) return "@"+d.phase;
+  return "";
+}
+
+function deriveInstanceId(ev){
+  if(ev.instance_id) return ev.instance_id;
+  const d=ev.detail||{};
+  if(d.instance_id) return d.instance_id;
+  const tid=ev.task_id||d.task_id;
+  const nid=ev.node_id;
+  const agent=ev.agent_id;
+  if(ev.type==="subagent_step"&&tid&&agent) return `${tid}/${agent}${stepSuffix(d)}`;
+  if(tid&&nid) return `${nid}:${tid}`;
+  if(tid) return tid;
+  if(nid) return nid;
+  return "_workflow";
+}
+
+function instanceLabel(iid,ev){
+  const d=(ev&&ev.detail)||{};
+  const rel=d.rel_path||ev.rel_path||"";
+  if(iid.includes(":")&&!iid.slice(iid.indexOf(":")+1).includes("/")){
+    const parts=iid.split(":",2);
+    const task=parts[1]||parts[0];
+    const node=parts[0];
+    return rel?`${task} · ${rel} (${node})`:`${task} (${node})`;
+  }
+  if(iid.includes("/")){
+    const idx=iid.indexOf("/");
+    const task=iid.slice(0,idx);
+    const rest=iid.slice(idx+1);
+    return rel?`${task} · ${rel} · ${rest}`:`${task} · ${rest}`;
+  }
+  return iid;
+}
+
+function deriveInstances(st){
+  if(st.instances&&st.instances.length) return st.instances;
+  const grouped={};
+  for(const ev of (st.events||[])){
+    const iid=deriveInstanceId(ev);
+    const d=ev.detail||{};
+    if(!grouped[iid]){
+      grouped[iid]={
+        instance_id:iid,
+        label:instanceLabel(iid,ev),
+        task_id:ev.task_id||d.task_id,
+        node_id:ev.node_id,
+        agent_script:ev.agent_id,
+        rel_path:d.rel_path||ev.rel_path,
+        event_count:0
+      };
+    }
+    grouped[iid].event_count++;
+    if(d.rel_path||ev.rel_path){
+      grouped[iid].rel_path=d.rel_path||ev.rel_path;
+      grouped[iid].label=instanceLabel(iid,ev);
+    }
+  }
+  return Object.values(grouped).sort((a,b)=>a.instance_id.localeCompare(b.instance_id));
+}
+
+function enrichTimeline(st, instances){
+  const tl=st.timeline||{columns:[],events:[]};
+  if(tl.events&&tl.events.length&&tl.events[0].instance_id) return {timeline:tl,instances};
+  const events=(st.events||[]).map(ev=>{
+    const iid=deriveInstanceId(ev);
+    return {
+      id:ev.id,
+      ts_ms:ev.ts_ms||0,
+      column:iid,
+      instance_id:iid,
+      instance_label:instanceLabel(iid,ev),
+      tool_name:ev.tool_name||ev.type,
+      type:ev.type,
+      status:ev.status||"ok",
+      duration_ms:ev.duration_ms,
+      summary:ev.summary,
+      agent_id:ev.agent_id,
+      task_id:ev.task_id||(ev.detail&&ev.detail.task_id),
+      node_id:ev.node_id
+    };
+  });
+  const columns=[...new Set(events.map(e=>e.column))].sort();
+  return {timeline:{columns,events},instances};
+}
+
+function renderInstanceList(instances){
+  const list=$("instance-list");
+  const title=$("instance-panel-title");
+  list.innerHTML="";
+  instanceLabels={};
+  const visible=instances.filter(i=>i.instance_id!=="_workflow");
+  if(!visible.length){title.style.display="none";return;}
+  title.style.display="block";
+  visible.forEach(inst=>{instanceLabels[inst.instance_id]=inst.label||inst.instance_id;});
+  const all=document.createElement("div");
+  all.className="node-card"+(selectedInstance===null?" active":"");
+  all.innerHTML="<b>全部实例</b><div class=\"meta\">每个实例独立一列（同脚本不同输入也算不同智能体）</div>";
+  all.onclick=()=>{selectedInstance=null;lastVer=-1;fetchState();};
+  list.appendChild(all);
+  visible.forEach(inst=>{
+    const d=document.createElement("div");
+    d.className="node-card"+(selectedInstance===inst.instance_id?" active":"");
+    const script=inst.agent_script?`脚本 ${esc(inst.agent_script)}`:"";
+    const path=inst.rel_path?` · ${esc(inst.rel_path)}`:"";
+    d.innerHTML=`<b>${esc(inst.label||inst.instance_id)}</b><div class="meta">${script}${path} · ${inst.event_count||0} 事件</div>`;
+    d.onclick=()=>{selectedInstance=inst.instance_id;selectedNode=null;lastVer=-1;fetchState();};
+    list.appendChild(d);
+  });
+}
+
+function renderNodeList(wf){
+  const list=$("node-list");list.innerHTML="";
+  if(!wf)return;
+  wf.nodes.forEach(n=>{
+    const d=document.createElement("div");
+    d.className="node-card"+(selectedNode===n.id?" active":"");
+    const par=n.parallelism?` · ${n.parallelism.mode}×${n.parallelism.limit}`:"";
+    d.innerHTML=`<b>${esc(n.id)}</b><span class="st st-${n.status}">${n.status}</span>
+      <div class="meta">${esc(n.agent)}${par} ${n.role?`· ${n.role}`:""}</div>
+      <div class="meta">in ${n.input_size}B · out ${n.output_size}B</div>`;
+    d.onclick=()=>selectNode(n.id);
+    list.appendChild(d);
+  });
+}
+
+async function selectNode(nodeId){
+  selectedNode=nodeId;
+  $("detail-title").textContent=nodeId;
+  const r=await fetch(`/api/monitor/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}`);
+  if(!r.ok){$("ctx-pre").textContent="加载失败";return;}
+  const d=await r.json();
+  $("ctx-pre").textContent=JSON.stringify({
+    node:d.node, input:d.input, output:d.output,
+    events:d.events, log_tail:(d.log||"").slice(-2000)
+  },null,2);
+  fetchState();
+}
+
+const NODE_H=36,COL_PAD=40,MARGIN_TOP=48;
+
+function colLabel(c){
+  if(c==="_workflow") return "工作流";
+  return instanceLabels[c]||c;
+}
+
+function renderTimeline(tl){
+  const svg=$("timeline-svg");
+  let events=(tl&&tl.events)||[];
+  if(selectedInstance) events=events.filter(e=>(e.instance_id||e.column)===selectedInstance);
+  let columns=(tl&&tl.columns)||[];
+  if(selectedInstance) columns=[selectedInstance];
+  if(!events.length){svg.innerHTML='<text x="20" y="40" fill="#8b949e">等待事件…</text>';return;}
+  const sorted=[...events].sort((a,b)=>(b.ts_ms||0)-(a.ts_ms||0));
+  const cols=columns.length?columns.filter(c=>selectedInstance?c===selectedInstance:c!=="_workflow"||!selectedInstance):[...new Set(sorted.map(e=>e.column))];
+  const colW=Math.max(100, Math.min(150, Math.floor(900/Math.max(cols.length,1))));
+  const colIndex=Object.fromEntries(cols.map((c,i)=>[c,i]));
+  const total=sorted.length;
+  const svgW=Math.max(700,cols.length*colW+COL_PAD*2);
+  const svgH=MARGIN_TOP+total*NODE_H+40;
+  let out="";
+  cols.forEach((c,i)=>{
+    const x=COL_PAD+i*colW+colW/2;
+    const label=colLabel(c);
+    out+=`<text x="${x}" y="28" fill="#8b949e" font-size="10" text-anchor="middle">${esc(label.length>14?label.slice(0,12)+"…":label)}</text>`;
+    out+=`<line x1="${x}" y1="36" x2="${x}" y2="${svgH-20}" stroke="#30363d" stroke-width="1"/>`;
+  });
+  sorted.forEach((ev,idx)=>{
+    const ci=colIndex[ev.column]??0;
+    const x=COL_PAD+ci*colW+20;
+    const y=MARGIN_TOP+idx*NODE_H;
+    const tool=ev.instance_label||(ev.agent_id&&["gen","rev","act"].includes(ev.agent_id)?ev.agent_id:(ev.tool_name||ev.type));
+    const col=tc(ev.agent_id||ev.tool_name||ev.type);
+    const pend=ev.status==="pending";
+    const err=ev.status==="error";
+    const w=colW-36;
+    out+=`<rect x="${x}" y="${y}" width="${w}" height="${NODE_H-6}" rx="8" fill="${col}" opacity="0.15"/>`;
+    out+=`<rect x="${x}" y="${y}" width="4" height="${NODE_H-6}" rx="2" fill="${col}"/>`;
+    out+=`<text x="${x+12}" y="${y+16}" fill="#e6edf3" font-size="10">${esc(tool)}</text>`;
+    out+=`<text x="${x+12}" y="${y+28}" fill="#8b949e" font-size="9">${esc((ev.summary||"").slice(0,28))}</text>`;
+    if(ev.duration_ms!=null)
+      out+=`<text x="${x+w-8}" y="${y+16}" fill="#8b949e" font-size="9" text-anchor="end">${ev.duration_ms}ms</text>`;
+    const stColor=err?"#f85149":pend?"#e3b341":"#3fb950";
+    out+=`<circle cx="${x+w-12}" cy="${y+22}" r="4" fill="${stColor}"/>`;
+    out+=`<rect class="hit" data-sum="${encodeURIComponent(ev.summary||"")}" data-tool="${esc(ev.tool_name)}" x="${x}" y="${y}" width="${w}" height="${NODE_H-6}" fill="transparent"/>`;
+  });
+  svg.setAttribute("width",svgW);svg.setAttribute("height",svgH);
+  svg.setAttribute("viewBox",`0 0 ${svgW} ${svgH}`);
+  svg.innerHTML=out;
+  const tip=$("tooltip");
+  svg.querySelectorAll(".hit").forEach(el=>{
+    el.addEventListener("mousemove",e=>{
+      tip.style.display="block";
+      tip.innerHTML=`<b>${el.dataset.tool}</b><br/>${decodeURIComponent(el.dataset.sum||"")}`;
+      tip.style.left=(e.clientX+12)+"px";tip.style.top=(e.clientY+8)+"px";
+    });
+    el.addEventListener("mouseleave",()=>tip.style.display="none");
+  });
+}
+
+function render(st){
+  $("status-chip").textContent=(st.manifest&&st.manifest.status)||"—";
+  const wf=st.workflow;
+  if(wf){
+    $("pattern-chip").textContent=`${wf.workflow_pattern} + ${wf.collaboration_pattern}`;
+    renderPatterns(wf);
+    renderWorkflowDiagram(wf);
+    renderNodeList(wf);
+  }
+  const enriched=enrichTimeline(st, deriveInstances(st));
+  renderInstanceList(enriched.instances);
+  renderTimeline(enriched.timeline);
+  $("api-link").href=`/api/monitor/runs/${encodeURIComponent(runId)}/state`;
+  if(runId)$("run-input").value=runId;
+}
+
+function setupSSE(){
+  if(!runId)return;
+  const es=new EventSource("/api/monitor/stream?run_id="+encodeURIComponent(runId));
+  es.onmessage=()=>fetchState();
+  es.onerror=()=>{$("dot").className="live-dot stale";es.close();};
+}
+
+$("btn-load").onclick=()=>{
+  runId=$("run-input").value.trim()||$("run-select").value;
+  history.replaceState(null,"","?run_id="+encodeURIComponent(runId));
+  lastVer=-1;fetchRuns();fetchState();setupSSE();
+};
+$("run-select").onchange=()=>{$("run-input").value=$("run-select").value;$("btn-load").click();};
+
+(async()=>{
+  await fetchRuns();
+  if(runId){$("run-input").value=runId;$("btn-load").click();}
+  else if($("run-select").options.length){$("run-select").selectedIndex=0;$("btn-load").click();}
+  pollTimer=setInterval(fetchState,2000);
+})();
+</script>
+</body>
+</html>

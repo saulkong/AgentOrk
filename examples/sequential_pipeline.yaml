@@ -1,0 +1,40 @@
+# Scenario: sequential ETL mock. Guide: docs/zh/workflow-templates.md#sequential_pipelineyaml
+name: sequential-pipeline
+version: "1.0"
+
+workflow:
+  pattern: sequential
+collaboration:
+  pattern: orchestrator_subagent
+
+state:
+  backend: file
+  base_dir: ./.agentork/runs/{run_id}
+
+graph:
+  nodes:
+    - id: extract
+      agent: extract_agent
+    - id: validate
+      agent: validate_agent
+    - id: store
+      agent: store_agent
+  edges:
+    - from: extract
+      to: validate
+    - from: validate
+      to: store
+
+agents:
+  extract_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "extract"]
+    cwd: "."
+    timeout_sec: 60
+  validate_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "validate"]
+    cwd: "."
+    timeout_sec: 60
+  store_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "store"]
+    cwd: "."
+    timeout_sec: 60

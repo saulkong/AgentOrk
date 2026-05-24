@@ -1,0 +1,12 @@
+{
+  "name": "agentork",
+  "version": "0.1.0",
+  "description": "Orchestrate CLI-based agent workflows with AgentOrk (LangGraph)",
+  "author": {
+    "name": "AgentOrk Contributors"
+  },
+  "homepage": "https://github.com/your-org/AgentOrk",
+  "repository": "https://github.com/your-org/AgentOrk",
+  "license": "MIT",
+  "keywords": ["agent", "workflow", "langgraph", "orchestration"]
+}

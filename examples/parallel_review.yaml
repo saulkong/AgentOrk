@@ -1,0 +1,67 @@
+# Scenario: parallel review with input.sources. Guide: docs/zh/workflow-templates.md#parallel_reviewyaml
+name: parallel-code-review
+version: "1.0"
+
+workflow:
+  pattern: parallel
+collaboration:
+  pattern: orchestrator_subagent
+
+state:
+  backend: file
+  base_dir: ./.agentork/runs/{run_id}
+
+graph:
+  nodes:
+    - id: orchestrator
+      agent: orchestrator_agent
+      role: orchestrator
+      output:
+        targets:
+          - to: state
+            key: tasks
+            field: tasks
+    - id: security_scan
+      agent: security_agent
+      role: subagent
+      parallelism:
+        mode: max
+        limit: 2
+      input:
+        sources:
+          - from: upstream
+            node: orchestrator
+            field: tasks
+    - id: style_scan
+      agent: style_agent
+      role: subagent
+    - id: aggregator
+      agent: merge_agent
+      input:
+        sources:
+          - from: upstream
+            nodes: [security_scan, style_scan]
+            merge: list
+  edges:
+    - from: orchestrator
+      to: [security_scan, style_scan]
+    - from: [security_scan, style_scan]
+      to: aggregator
+
+agents:
+  orchestrator_agent:
+    command: ["python3", "examples/scripts/mock_orchestrator.py"]
+    cwd: "."
+    timeout_sec: 60
+  security_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "security"]
+    cwd: "."
+    timeout_sec: 60
+  style_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "style"]
+    cwd: "."
+    timeout_sec: 60
+  merge_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "merge"]
+    cwd: "."
+    timeout_sec: 60

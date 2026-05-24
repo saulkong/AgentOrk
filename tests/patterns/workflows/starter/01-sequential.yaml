@@ -1,0 +1,26 @@
+# 说明见同目录 01-sequential.md
+name: starter-sequential
+workflow:
+  pattern: sequential
+collaboration:
+  pattern: orchestrator_subagent
+
+graph:
+  nodes:
+    - {id: extract, agent: extract}
+    - {id: validate, agent: validate}
+    - {id: store, agent: store}
+
+agents:
+  extract:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "extract"]
+    cwd: "."
+    timeout_sec: 30
+  validate:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "validate"]
+    cwd: "."
+    timeout_sec: 30
+  store:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "store"]
+    cwd: "."
+    timeout_sec: 30

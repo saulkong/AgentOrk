@@ -1,0 +1,113 @@
+# Scenario: sequential+parallel+loop+publish. Guide: docs/zh/workflow-templates.md#combined_pipelineyaml
+name: combined-pipeline
+version: "1.0"
+
+workflow:
+  pattern: composite
+collaboration:
+  pattern: orchestrator_subagent
+
+state:
+  backend: file
+  base_dir: ./.agentork/runs/{run_id}
+
+graph:
+  nodes:
+    - id: extract
+      agent: extract_agent
+    - id: orchestrator
+      agent: orchestrator_agent
+      role: orchestrator
+      output:
+        targets:
+          - to: state
+            key: tasks
+            field: tasks
+    - id: security_scan
+      agent: security_agent
+      role: subagent
+      parallelism:
+        mode: max
+        limit: 2
+    - id: style_scan
+      agent: style_agent
+      role: subagent
+    - id: aggregator
+      agent: merge_agent
+      input:
+        sources:
+          - from: upstream
+            nodes: [security_scan, style_scan]
+            merge: list
+    - id: draft
+      agent: generator_agent
+      role: generator
+    - id: review
+      agent: verifier_agent
+      role: verifier
+      output:
+        targets:
+          - to: state
+            key: review
+    - id: publish
+      agent: store_agent
+  edges:
+    # sequential
+    - from: extract
+      to: orchestrator
+    # parallel fan-out
+    - from: orchestrator
+      to: [security_scan, style_scan]
+    # parallel fan-in
+    - from: [security_scan, style_scan]
+      to: aggregator
+    # sequential into loop
+    - from: aggregator
+      to: draft
+    - from: draft
+      to: review
+    # review -> publish wired by loops.on_success (not an edge here)
+
+loops:
+  - id: refine
+    generator_node: draft
+    evaluator_node: review
+    max_iterations: 3
+    pass_condition:
+      state_key: review.passed
+      equals: true
+    on_success: publish
+
+agents:
+  extract_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "extract"]
+    cwd: "."
+    timeout_sec: 60
+  orchestrator_agent:
+    command: ["python3", "examples/scripts/mock_orchestrator.py"]
+    cwd: "."
+    timeout_sec: 60
+  security_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "security"]
+    cwd: "."
+    timeout_sec: 60
+  style_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "style"]
+    cwd: "."
+    timeout_sec: 60
+  merge_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "merge"]
+    cwd: "."
+    timeout_sec: 60
+  generator_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "generator"]
+    cwd: "."
+    timeout_sec: 60
+  verifier_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "verifier"]
+    cwd: "."
+    timeout_sec: 60
+  store_agent:
+    command: ["python3", "examples/scripts/mock_agent.py", "publish"]
+    cwd: "."
+    timeout_sec: 60

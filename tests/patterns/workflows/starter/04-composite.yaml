@@ -1,0 +1,69 @@
+# 说明见同目录 04-composite.md
+name: starter-composite
+workflow:
+  pattern: composite
+collaboration:
+  pattern: orchestrator_subagent
+
+graph:
+  nodes:
+    - id: orchestrator
+      agent: orchestrator
+      role: orchestrator
+      output:
+        targets: [{to: state, key: tasks, field: tasks}]
+    - {id: worker_a, agent: subagent_a, role: subagent}
+    - {id: worker_b, agent: subagent_b, role: subagent}
+    - {id: aggregator, agent: merge_aggregator}
+    - {id: draft, agent: generator, role: generator}
+    - id: review
+      agent: verifier
+      role: verifier
+      output:
+        targets: [{to: state, key: review, field: review}]
+    - {id: bus, agent: publisher, role: router}
+    - {id: shared_write, agent: shared}
+    - {id: finish, agent: merge_finish}
+  edges:
+    - {from: orchestrator, to: [worker_a, worker_b]}
+    - {from: [worker_a, worker_b], to: aggregator}
+    - {from: aggregator, to: draft}
+    - {from: bus, to: shared_write}
+    - {from: shared_write, to: finish}
+
+loops:
+  - id: refine
+    generator_node: draft
+    evaluator_node: review
+    max_iterations: 2
+    pass_condition: {state_key: review.passed, equals: true}
+    on_success: bus
+
+agents:
+  orchestrator:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "orchestrator"]
+    cwd: "."
+  subagent_a:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "subagent"]
+    cwd: "."
+  subagent_b:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "subagent"]
+    cwd: "."
+  generator:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "generator"]
+    cwd: "."
+  verifier:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "verifier"]
+    cwd: "."
+  publisher:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "publisher"]
+    cwd: "."
+  shared:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "shared"]
+    cwd: "."
+  merge_aggregator:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "merge"]
+    cwd: "."
+  merge_finish:
+    command: ["python3", "tests/patterns/scripts/pattern_agent.py", "merge"]
+    cwd: "."
